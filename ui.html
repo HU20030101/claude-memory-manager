@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>记忆管理器</title>
+<style>
+/* ---- 设计约束（Refactoring UI Workflow B）----
+   内容分级：主 = 记忆正文编辑器；次 = 左侧列表/搜索/分组；次级 = 索引编辑
+   动作分级：唯一主操作 = 「保存」；次级 = 新建/删除/保存索引
+   色板：primary #1c5fcc（base 500），neutral cool（生成自 generate_palette.py）
+   字号：14/13/12，间距取 4 的倍数
+-------------------------------------------- */
+:root{
+  --p-50:#f4f9ff; --p-100:#ebf9ff; --p-200:#aae7ff; --p-500:#1c5fcc; --p-600:#1248b7; --p-700:#0833a1;
+  --n-50:#fbfdfe; --n-100:#f6fbfd; --n-200:#d3dee4; --n-300:#b1c0c8; --n-400:#919eac;
+  --n-500:#707a8f; --n-600:#5c6479; --n-700:#494e62; --n-800:#35394c; --n-900:#222435;
+  --ink:#222435; --ink-2:#5c6479; --ink-3:#919eac;
+  --bg:#f6fbfd; --card:#ffffff; --line:#d3dee4;
+  --r-sm:4px; --r:8px; --r-lg:12px;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px;
+  --sh-1:0 1px 2px rgba(34,36,53,.06),0 1px 1px rgba(34,36,53,.04);
+  --sh-2:0 2px 4px rgba(34,36,53,.08),0 1px 2px rgba(34,36,53,.04);
+  --sh-3:0 8px 20px rgba(34,36,53,.10),0 2px 6px rgba(34,36,53,.05);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0; background:var(--bg); color:var(--ink);
+  font:400 14px/1.55 "Microsoft YaHei UI","Segoe UI",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+h1,h2,h3{margin:0;font-weight:600;letter-spacing:-.01em}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer;border:none;background:none}
+
+/* ---- 顶栏 ---- */
+header{
+  height:56px; background:var(--card); border-bottom:1px solid var(--line);
+  display:flex; align-items:center; gap:var(--s4); padding:0 var(--s5);
+  position:sticky; top:0; z-index:20; box-shadow:var(--sh-1);
+}
+.brand{display:flex;align-items:baseline;gap:var(--s2)}
+.brand h1{font-size:15px}
+.brand span{font-size:12px;color:var(--ink-3)}
+.spacer{flex:1}
+.search{position:relative}
+.search input{
+  width:300px; height:34px; padding:0 12px 0 32px; border:1px solid var(--line);
+  border-radius:var(--r); background:var(--n-50); outline:none; transition:.15s;
+}
+.search input:focus{border-color:var(--p-500); background:#fff; box-shadow:0 0 0 3px var(--p-100)}
+.search svg{position:absolute;left:10px;top:9px;opacity:.5}
+.btn{
+  height:34px; padding:0 14px; border-radius:var(--r); font-size:13px; font-weight:500;
+  border:1px solid var(--line); background:var(--card); color:var(--ink-2);
+  transition:.15s; display:inline-flex; align-items:center; gap:6px;
+}
+.btn:hover{border-color:var(--n-300); color:var(--ink); background:var(--n-50)}
+.btn.primary{background:var(--p-500); border-color:var(--p-500); color:#fff}
+.btn.primary:hover{background:var(--p-600); border-color:var(--p-600); color:#fff}
+.btn.danger:hover{border-color:#e4b3b3;color:#a02c2c;background:#fdf6f6}
+.btn.sm{height:28px;padding:0 10px;font-size:12px}
+
+/* ---- 主体三栏 ---- */
+.wrap{display:grid;grid-template-columns:300px 1fr 380px;height:calc(100vh - 56px)}
+.side{
+  background:var(--card); border-right:1px solid var(--line);
+  overflow:auto; padding:var(--s3) 0 var(--s6);
+}
+.side h2{
+  font-size:11px;letter-spacing:.08em;color:var(--ink-3);font-weight:600;
+  padding:0 var(--s4); margin:var(--s4) 0 var(--s2); text-transform:none;
+}
+.side h2:first-child{margin-top:var(--s1)}
+.item{
+  padding:8px var(--s4); cursor:pointer; border-left:3px solid transparent;
+  display:block; width:100%; text-align:left;
+}
+.item:hover{background:var(--n-50)}
+.item.on{background:var(--p-50); border-left-color:var(--p-500)}
+.item .t{font-size:13px;font-weight:500;color:var(--ink);display:block;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item.on .t{color:var(--p-700)}
+.item .d{font-size:11px;color:var(--ink-3);display:block;margin-top:1px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag{
+  display:inline-block;font-size:10px;padding:0 6px;line-height:16px;border-radius:var(--r-sm);
+  background:var(--n-100);color:var(--n-600);margin-right:4px;vertical-align:1px;
+}
+.tag.user{background:#e8f4ff;color:var(--p-700)}
+.tag.feedback{background:#fff2e6;color:#a35a13}
+.tag.reference{background:#eef7ec;color:#3d7a35}
+
+/* ---- 编辑区 ---- */
+.edit{overflow:auto; padding:var(--s5) var(--s6) var(--s6)}
+.edit-inner{max-width:760px}
+.row{display:flex;gap:var(--s4);align-items:center;margin-bottom:var(--s4)}
+label.f{font-size:12px;color:var(--ink-2);font-weight:500;flex-shrink:0;width:56px}
+input.big, textarea.desc{
+  width:100%; border:1px solid var(--line); border-radius:var(--r);
+  padding:8px 10px; background:var(--n-50); outline:none; transition:.15s;
+}
+input.big:focus,textarea.desc:focus{border-color:var(--p-500);background:#fff;box-shadow:0 0 0 3px var(--p-100)}
+textarea.desc{resize:vertical;min-height:52px;font-size:13px}
+select{
+  height:34px;border:1px solid var(--line);border-radius:var(--r);background:var(--n-50);
+  padding:0 8px;outline:none;
+}
+textarea.body{
+  width:100%; min-height:52vh; border:1px solid var(--line); border-radius:var(--r);
+  padding:var(--s4); background:var(--n-50); outline:none; line-height:1.75;
+  font-size:13.5px; resize:vertical; font-family:"Microsoft YaHei UI","Segoe UI",sans-serif;
+}
+textarea.body:focus{border-color:var(--p-500);background:#fff;box-shadow:0 0 0 3px var(--p-100)}
+.empty{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  height:70vh;color:var(--ink-3);gap:var(--s3);text-align:center;
+}
+.empty h2{font-size:16px;color:var(--ink-2)}
+.empty p{margin:0;font-size:13px;max-width:320px;line-height:1.7}
+
+/* ---- 右侧元信息 ---- */
+.meta{
+  background:var(--card);border-left:1px solid var(--line);overflow:auto;
+  padding:var(--s5) var(--s4);
+}
+.meta h2{font-size:12px;color:var(--ink-2);margin-bottom:var(--s3)}
+.kv{display:flex;justify-content:space-between;gap:var(--s3);
+  padding:7px 0;border-bottom:1px solid var(--n-100);font-size:12px}
+.kv span:first-child{color:var(--ink-3)}
+.kv span:last-child{color:var(--ink);text-align:right;word-break:break-all}
+.hint{font-size:12px;color:var(--ink-3);line-height:1.8;margin-top:var(--s4)}
+.hint b{color:var(--ink-2);font-weight:500}
+.warn{background:#fff8e8;border:1px solid #f0d9a0;color:#8a6410;
+  padding:8px 10px;border-radius:var(--r);font-size:12px;margin-bottom:var(--s3);line-height:1.6}
+
+/* ---- 提示条 ---- */
+#toast{
+  position:fixed;left:50%;bottom:28px;transform:translateX(-50%) translateY(20px);
+  background:var(--n-900);color:#fff;padding:9px 16px;border-radius:var(--r);
+  font-size:13px;box-shadow:var(--sh-3);opacity:0;pointer-events:none;transition:.22s;z-index:99;
+}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+#toast.err{background:#a02c2c}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>记忆管理器</h1>
+    <span id="stat"></span>
+  </div>
+  <div class="spacer"></div>
+  <div class="search">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#707a8f" stroke-width="2.5">
+      <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
+    </svg>
+    <input id="q" placeholder="搜索标题或内容…" autocomplete="off">
+  </div>
+  <button class="btn" id="btnNew">＋ 新建</button>
+  <button class="btn" id="btnIndex">索引</button>
+</header>
+
+<div class="wrap">
+  <nav class="side" id="side"></nav>
+  <main class="edit" id="edit"></main>
+  <aside class="meta" id="meta"></aside>
+</div>
+
+<div id="toast"></div>
+
+<script>
+let S = {items:[], groups:[], index:"", typeLabels:{}};
+let cur = null;      // 当前选中文件
+let dirty = false;
+let showIndex = false;
+
+const $ = s => document.querySelector(s);
+
+function toast(msg, err){
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = 'show' + (err ? ' err' : '');
+  clearTimeout(t._t);
+  t._t = setTimeout(()=>{t.className='';}, 2600);
+}
+
+async function api(act, data){
+  const r = await fetch('/api/'+(act==='load'?'state':'x'), {
+    method: act==='load' ? 'GET' : 'POST',
+    headers:{'Content-Type':'application/json'},
+    body: act==='load' ? undefined : JSON.stringify(Object.assign({act}, data))
+  });
+  return r.json();
+}
+
+async function load(){
+  const r = await fetch('/api/state');
+  S = await r.json();
+  render();
+}
+
+function typeTag(t){
+  const SHORT = {user:"用户", feedback:"偏好", project:"项目", reference:"资源"};
+  return `<span class="tag ${t}">${SHORT[t]||t}</span>`;
+}
+
+function filtered(){
+  const q = $('#q').value.trim().toLowerCase();
+  if(!q) return S.items;
+  return S.items.filter(i =>
+    (i.title+' '+i.name+' '+i.desc+' '+i.body).toLowerCase().includes(q));
+}
+
+function render(){
+  const list = filtered();
+  $('#stat').textContent = `共 ${S.items.length} 条记忆`;
+  // 侧栏
+  const byGroup = {};
+  list.forEach(i => (byGroup[i.section] = byGroup[i.section]||[]).push(i));
+  let h = '';
+  S.groups.forEach(g=>{
+    if(!byGroup[g]) return;
+    h += `<h2>${g} <span style="color:var(--ink-3);font-weight:400">${byGroup[g].length}</span></h2>`;
+    byGroup[g].forEach(i=>{
+      h += `<button class="item ${cur===i.name?'on':''}" data-n="${i.name}">
+        <span class="t">${typeTag(i.type)}${esc(i.title)}</span>
+        <span class="d">${esc(i.desc)}</span></button>`;    });
+  });
+  $('#side').innerHTML = h || '<h2>没有匹配的记忆</h2>';
+  $('#side').querySelectorAll('.item').forEach(b=>{
+    b.onclick = ()=>{ if(dirty && !confirm('当前这条还没保存，确定切换？')) return; cur=b.dataset.n; showIndex=false; render(); };
+  });
+  renderEdit();
+}
+
+function esc(s){
+  return String(s||'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+
+function renderEdit(){
+  const E = $('#edit'), M = $('#meta');
+  if(showIndex){
+    E.innerHTML = `<div class="edit-inner">
+      <div class="row"><label class="f">索引</label></div>
+      <div class="warn">这是记忆总索引 MEMORY.md。改完点右下「保存索引」。</div>
+      <textarea class="body" id="idxText" style="min-height:70vh">${esc(S.index)}</textarea>
+      <div style="margin-top:16px;display:flex;gap:8px">
+        <button class="btn primary" id="saveIdx">保存索引</button>
+        <button class="btn" id="cancelIdx">取消</button>
+      </div></div>`;
+    M.innerHTML = '';
+    $('#saveIdx').onclick = async ()=>{
+      const r = await api('saveindex', {text:$('#idxText').value});
+      toast(r.ok? r.msg : r.msg, !r.ok);
+      if(r.ok){ showIndex=false; await load(); }
+    };
+    $('#cancelIdx').onclick = ()=>{showIndex=false;render();};
+    return;
+  }
+  if(!cur){
+    E.innerHTML = `<div class="empty">
+      <h2>选一条记忆开始</h2>
+      <p>左边点任意一条就能看内容、直接改。改完点右下「保存」，会立刻写回 Claude Code 的记忆文件。</p>
+    </div>`;
+    M.innerHTML = '';
+    return;
+  }
+  const it = S.items.find(x=>x.name===cur);
+  if(!it){ cur=null; render(); return; }
+  E.innerHTML = `<div class="edit-inner">
+    <div class="row">
+      <label class="f">标题</label>
+      <input class="big" id="fTitle" value="${esc(it.title)}">
+      <label class="f" style="width:auto">类型</label>
+      <select id="fType">
+        ${Object.keys(S.typeLabels).map(t=>`<option value="${t}" ${it.type===t?'selected':''}>${S.typeLabels[t]}</option>`).join('')}
+      </select>
+    </div>
+    <div class="row" style="align-items:flex-start">
+      <label class="f">一句话</label>
+      <textarea class="desc" id="fDesc" rows="2">${esc(it.desc)}</textarea>
+    </div>
+    <div class="row" style="align-items:flex-start">
+      <label class="f">内容</label>
+      <textarea class="body" id="fBody">${esc(it.body)}</textarea>
+    </div>
+  </div>`;
+  M.innerHTML = `
+    <h2>这条记忆</h2>
+    <div class="kv"><span>文件名</span><span>${esc(it.name)}</span></div>
+    <div class="kv"><span>分组</span><span>${esc(it.section)}</span></div>
+    <div class="kv"><span>类型</span><span>${esc(S.typeLabels[it.type]||it.type)}</span></div>
+    <div class="kv"><span>大小</span><span>${(it.size/1024).toFixed(1)} KB</span></div>
+    <div class="kv"><span>在索引里</span><span>${it.hasIndex?'是':'否'}</span></div>
+    <div style="margin-top:20px;display:flex;gap:8px">
+      <button class="btn primary" id="btnSave">保存</button>
+      <button class="btn danger sm" id="btnDel">删除</button>
+    </div>
+    <div class="hint">
+      <b>怎么用</b><br>
+      · 左边列表点一下就打开<br>
+      · 改完点「保存」，立刻生效，下次对话我就按新的记<br>
+      · 搜索框可以按标题或内容找<br>
+      · 「索引」里是 MEMORY.md 总目录，也可以改<br>
+      · 删除前会自动留一份 .bak 备份
+    </div>`;
+  $('#btnSave').onclick = doSave;
+  $('#btnDel').onclick = async ()=>{
+    if(!confirm(`确定删除「${it.title}」？会留一份 .bak 备份。`)) return;
+    const r = await api('delete', {name:it.name});
+    toast(r.ok?r.msg:r.msg, !r.ok);
+    cur=null; await load();
+  };
+  ['fTitle','fDesc','fBody'].forEach(id=>{
+    $('#'+id).addEventListener('input', ()=>{dirty=true;});
+  });
+}
+
+async function doSave(){
+  const it = S.items.find(x=>x.name===cur);
+  if(!it) return;
+  const r = await api('save', {
+    name: it.name,
+    desc: $('#fDesc').value,
+    type: $('#fType').value,
+    body: $('#fBody').value
+  });
+  toast(r.ok? r.msg : r.msg, !r.ok);
+  if(r.ok){ dirty=false; await load(); }
+}
+
+$('#q').addEventListener('input', render);
+$('#btnIndex').onclick = ()=>{ if(dirty&&!confirm('当前这条还没保存，确定切换？'))return; showIndex=true; dirty=false; render(); };
+$('#btnNew').onclick = async ()=>{
+  const n = prompt('新记忆的文件名（用中文或英文，可留空用日期命名）:', '新记忆_' + new Date().toISOString().slice(0,10));
+  if(!n) return;
+  const r = await api('new', {name:n});
+  toast(r.ok?r.msg:r.msg, !r.ok);
+  if(r.ok){ await load(); cur = r.msg.replace('已新建 ',''); render(); }
+};
+window.addEventListener('beforeunload', e=>{ if(dirty){ e.preventDefault(); e.returnValue=''; } });
+
+load();
+</script>
+</body>
+</html>
